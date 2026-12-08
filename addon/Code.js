@@ -3,7 +3,8 @@
 // שום מייל לא זז בלי לחיצה של המשתמש. "אשפה" ניתנת לשחזור 30 יום, "ארכיון" רק מוציא מהדואר הנכנס.
 // המפתח של Gemini נשמר בהגדרות המשתמש (UserProperties), לא בקוד.
 
-var MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.1-flash-lite'];
+// לפי מדידה (08/12): 3.1-flash-lite עונה בפחות משנייה; flash-latest עמוס הרבה (503)
+var MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
 // הכתובת מורכבת מחלקים כי נטפרי חוסם העלאת קוד שבו היא כתובה ברצף
 var API_ = 'https://' + ['generativelanguage', 'googleapis', 'com'].join('.') + '/v1beta/models/';
 // גם שם הכלי של קריאה החוצה מורכב מחלקים: נטפרי חוסם העלאת קוד שבו הוא כתוב ברצף
@@ -13,6 +14,14 @@ var BUDGET_MS = 24000; // לתוסף יש 30 שניות לכל לחיצה
 // ---------- Gemini ----------
 function geminiKey_() { return PropertiesService.getUserProperties().getProperty('GEMINI_KEY') || ''; }
 
+// מדידת זמנים: מוצגת בשורה קטנה בתחתית כל כרטיס, כדי לראות איפה הולך הזמן
+var TM_ = { t0: Date.now(), gem: 0, tries: [] };
+function tStart_() { TM_ = { t0: Date.now(), gem: 0, tries: [] }; }
+function tWidget_() {
+  var all = (Date.now() - TM_.t0) / 1000, g = TM_.gem / 1000;
+  return CardService.newTextParagraph().setText('<font color="#9aa0a6">⏱ ' + all.toFixed(1) + ' ש׳ · ג׳מיני ' + g.toFixed(1) + ' · ג׳ימייל ' + (all - g).toFixed(1) + (TM_.tries.length ? ' · ' + TM_.tries.join(', ') : '') + '</font>');
+}
+
 function gemini_(prompt) {
   var key = geminiKey_();
   if (!key) throw new Error('חסר מפתח Gemini. פתח את התפריט ⋮ ← "הגדרות (מפתח Gemini)".');
@@ -20,12 +29,15 @@ function gemini_(prompt) {
   for (var round = 0; round < 3; round++) {
     for (var m = 0; m < MODELS.length; m++) {
       if (Date.now() - t0 > BUDGET_MS) break;
+      var tq = Date.now();
       var res = FETCH_.fetch(API_ + MODELS[m] + ':generateContent', {
         method: 'post', contentType: 'application/json', muteHttpExceptions: true,
         headers: { 'x-goog-api-key': key },
-        payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } } })
+        payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: /^gemini-3/.test(MODELS[m]) ? { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } } : { responseMimeType: 'application/json' } })
       });
       var code = res.getResponseCode();
+      TM_.gem += Date.now() - tq;
+      TM_.tries.push(MODELS[m].replace('gemini-', '') + ' ' + ((Date.now() - tq) / 1000).toFixed(1) + (code === 200 ? '' : ' (' + code + ')'));
       if (code === 200) {
         try { return JSON.parse(JSON.parse(res.getContentText()).candidates[0].content.parts[0].text); }
         catch (e) { last = MODELS[m] + ': תשובה לא תקינה'; continue; }
@@ -95,6 +107,7 @@ function homeCard_() {
 // ---------- ניקוי חכם ----------
 function doClean(e) {
   try {
+    tStart_();
     var q = input_(e, 'scope')[0] || 'in:inbox';
     var threads = GmailApp.search(q, 0, 40);
     if (!threads.length) return toast_('אין כאן מיילים.');
@@ -109,7 +122,7 @@ function doClean(e) {
     }).filter(function (g) { return g.ids.length; });
     if (!groups.length) return toast_('לא נמצא כאן שום דבר מיותר 👍');
     CacheService.getUserCache().put('groups', JSON.stringify(groups), 1800);
-    return nav_(groupsCard_(groups));
+    var gc = groupsCard_(groups); return nav_(gc);
   } catch (err) { return nav_(errCard_(err.message)); }
 }
 
@@ -123,7 +136,7 @@ function groupsCard_(groups) {
   });
   var btns = CardService.newButtonSet().addButton(btn_('📦 לארכיון', 'doMove', { how: 'archive', src: 'groups' }, true)).addButton(btn_('🗑 לאשפה', 'doMove', { how: 'trash', src: 'groups' }));
   return CardService.newCardBuilder().setHeader(CardService.newCardHeader().setTitle('🧹 ניקוי חכם').setSubtitle('ארכיון = יוצא מהדואר הנכנס, לא נמחק'))
-    .addSection(sec).addSection(CardService.newCardSection().addWidget(btns)).build();
+    .addSection(sec).addSection(CardService.newCardSection().addWidget(btns).addWidget(tWidget_())).build();
 }
 
 // ---------- הזזה (ארכיון/אשפה) ----------
@@ -151,6 +164,7 @@ function doMove(e) {
 // ---------- חיפוש בשפה חופשית ----------
 function doAsk(e) {
   try {
+    tStart_();
     var ask = (input_(e, 'ask')[0] || '').trim();
     if (!ask) return toast_('כתוב מה לחפש.');
     var today = Utilities.formatDate(new Date(), 'Asia/Jerusalem', 'yyyy/MM/dd');
@@ -176,12 +190,14 @@ function doAsk(e) {
     var c = CardService.newCardBuilder().setHeader(CardService.newCardHeader().setTitle('🔎 ' + cut_(ask, 50)).setSubtitle(threads.length + ' תוצאות')).addSection(sec);
     if (threads.length) c.addSection(CardService.newCardSection().addWidget(CardService.newButtonSet()
       .addButton(btn_('📦 לארכיון', 'doMove', { how: 'archive', src: 'list' })).addButton(btn_('🗑 לאשפה', 'doMove', { how: 'trash', src: 'list' }))));
+    c.addSection(CardService.newCardSection().addWidget(tWidget_()));
     return nav_(c.build());
   } catch (err) { return nav_(errCard_(err.message)); }
 }
 
 // ---------- מייל פתוח: סיכום והצעות תשובה ----------
 function onMessage(e) {
+  tStart_();
   var c = CardService.newCardBuilder().setHeader(CardService.newCardHeader().setTitle("סוכן ג'מיני"));
   try {
     GmailApp.setCurrentMessageAccessToken(e.gmail.accessToken);
@@ -207,6 +223,7 @@ function onMessage(e) {
   } catch (err) {
     c.addSection(CardService.newCardSection().addWidget(CardService.newTextParagraph().setText(esc_(err.message))));
   }
+  c.addSection(CardService.newCardSection().addWidget(tWidget_()));
   return [c.build()];
 }
 
