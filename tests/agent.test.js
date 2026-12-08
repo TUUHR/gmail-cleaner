@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), assert = r
 // ---- Gmail מזויף ----
 function makeThread(id, subj, inbox, unread) {
   const t = { id, subj, inbox, unread, labels: new Set(), trashed: false, starred: false };
-  const msg = { getFrom: () => 'Shop <ads@shop.com>', getTo: () => 'me', getDate: () => new Date(2026, 10, 1),
+  const msg = { getFrom: () => 'Shop <' + (t.from || 'ads@shop.com') + '>', getTo: () => 'me', getDate: () => new Date(2026, 10, 1),
     getPlainBody: () => 'body ' + subj, getAttachments: () => [], isStarred: () => t.starred, createDraftReply: (b) => ({ getId: () => 'd-' + id }) };
   msg._t = t;
   return Object.assign(t, {
@@ -16,7 +16,7 @@ function makeThread(id, subj, inbox, unread) {
 let threads, labels, lastQuery = '', triggers = [];
 function reset() {
   threads = [makeThread('a1', 'מבצע 1', true, true), makeThread('a2', 'מבצע 2', true, false), makeThread('b1', 'חשבונית', true, false)];
-  labels = {}; triggers = []; userProps.deleteProperty('RULES');
+  labels = {}; triggers = []; userProps.deleteProperty('RULES'); userProps.deleteProperty('MEM');
 }
 const byId = id => threads.find(t => t.id === id) || null;
 function search(q, start, max) {
@@ -25,6 +25,7 @@ function search(q, start, max) {
   if (/in:inbox/.test(q) && !/-in:inbox/.test(q)) r = r.filter(t => t.inbox);
   if (/-in:inbox/.test(q)) r = r.filter(t => !t.inbox);
   if (/מבצע/.test(q)) r = r.filter(t => /מבצע/.test(t.subj));
+  (q.match(/-from:(\S+)/g) || []).forEach(x => { const s = x.slice(6); r = r.filter(t => !(t.from || 'ads@shop.com').endsWith(s)); });
   return r.slice(0, max);
 }
 const GmailApp = {
@@ -76,7 +77,7 @@ const ctx = vm.createContext({
 });
 ctx.globalThis = ctx; ctx.UrlFetchApp = FakeFetch;
 const dir = path.join(__dirname, '..', 'addon');
-for (const f of ['Code.js', 'Agent.js', 'Rules.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
+for (const f of ['Code.js', 'Agent.js', 'Rules.js', 'Memory.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
 
 const ev = (inputs, params) => ({ commonEventObject: { parameters: params || {}, formInputs: Object.fromEntries(Object.entries(inputs || {}).map(([k, v]) => [k, { stringInputs: { value: v } }])) } });
 let pass = 0; const test = (name, fn) => { reset(); fn(); pass++; console.log('✓ ' + name); };
@@ -258,6 +259,37 @@ test('הצגת מייל וחיפוש: הסוכן מציג את התוכן בכר
   assert.ok(seen.includes('https://mail.google.com/mail/u/0/#all/b1'));
   assert.ok(seen.includes('https://mail.google.com/mail/u/0/#search/' + encodeURIComponent('from:shop חשבונית')));
   assert.ok(threads.every(t => t.inbox), 'הצגה לא משנה כלום');
+});
+
+test('זיכרון: שולח מוגן לא נכנס להצעה (לא בחיפוש ולא לפי מזהים) וגם לא לכלל ברקע', () => {
+  byId('a1').from = 'news@bank.co.il';
+  geminiQueue = [[{ functionCall: { name: 'remember', args: { kind: 'protected', value: 'BANK.co.il' } } }], [{ text: 'נזכר.' }]];
+  ctx.doAgent(ev({ cmd: ['אל תיגע אף פעם בבנק'] }));
+  assert.deepStrictEqual(JSON.parse(userProps.getProperty('MEM')).protected, ['bank.co.il']);
+  geminiQueue = [[{ functionCall: { name: 'propose_action', args: { action: 'archive', query: 'מבצע', reason: 'x' } } },
+    { functionCall: { name: 'propose_action', args: { action: 'mark_read', thread_ids: ['a1'], reason: 'y' } } }], [{ text: 'ok' }]];
+  ctx.doAgent(ev({ cmd: ['ארכב מבצעים'] }));
+  const st = JSON.parse(cache.getProperty('agent:abcdef12'));
+  assert.deepStrictEqual(st.plan[0].ids, ['a2'], 'השיחה מהבנק לא בתוכנית');
+  assert.strictEqual(st.plan.length, 1, 'הצעה לפי מזהים על שולח מוגן נדחית כי אין מה לשנות');
+  userProps.setProperty('RULES', JSON.stringify([{ id: 'r1', text: 't', query: 'מבצע', action: 'archive', label: '', on: true }]));
+  ctx.runRules();
+  assert.ok(byId('a1').inbox && !byId('a2').inbox, 'הכלל ברקע דילג על הבנק');
+});
+
+test('זיכרון: אישור ודחייה נרשמים ונשלחים לג׳מיני בפעם הבאה', () => {
+  geminiQueue = [[{ functionCall: { name: 'propose_action', args: { action: 'archive', query: 'מבצע', reason: 'פרסומות' } } },
+    { functionCall: { name: 'propose_action', args: { action: 'star', thread_ids: ['b1'], reason: 'חשבונית חשובה' } } }], [{ text: 'ok' }]];
+  ctx.doAgent(ev({ cmd: ['סדר'] }));
+  ctx.doExec(ev({ p: ['0'] }, { id: 'abcdef12' }));
+  const h = JSON.parse(userProps.getProperty('MEM')).history;
+  assert.deepStrictEqual(h.map(x => x.ok), [true, false]);
+  geminiQueue = [[{ text: 'שלום' }]];
+  const n = geminiBodies.length;
+  ctx.doAgent(ev({ cmd: ['מה נשמע'] }));
+  const sys = geminiBodies[n].systemInstruction.parts[0].text;
+  assert.match(sys, /אישר לאחרונה: .*ארכיון \(פרסומות\)/);
+  assert.match(sys, /דחה לאחרונה.*כוכב \(חשבונית חשובה\)/);
 });
 
 console.log(`\nRan ${pass} tests OK`);

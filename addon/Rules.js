@@ -124,7 +124,7 @@ function doRuleRun(e) {
 // מחזיר כמה שיחות שונו. all=true: על כל מה שבתיבה (רק לפי בקשה מפורשת בשמירה).
 function runRule_(r, all) {
   if (BG_ACTIONS.indexOf(r.action) < 0) return 0; // הגנה כפולה: גם כלל ישן או משובש לא יעביר לאשפה
-  var q = '(' + r.query + ')' + actionFilter_(r.action, r.label) + (all ? '' : RULE_WINDOW);
+  var q = '(' + r.query + ')' + actionFilter_(r.action, r.label) + protectedQ_(r.action) + (all ? '' : RULE_WINDOW);
   var ids = GmailApp.search(q, 0, MAX_IDS).map(function (t) { return t.getId(); });
   r.last = Date.now(); r.lastCount = ids.length;
   if (!ids.length) return 0;

@@ -104,7 +104,7 @@ function homeCard_() {
   c.addSection(CardService.newCardSection().setHeader('🤖 מה לעשות?')
     .addWidget(CardService.newTextInput().setFieldName('cmd').setMultiline(true).setTitle('כתוב פקודה או שאלה')
       .setHint('למשל: תעביר לארכיון את כל הפרסומות מלפני חודש ותסמן בכוכב מיילים מהבנק'))
-    .addWidget(CardService.newButtonSet().addButton(btn_('שלח', 'doAgent', {}, true)).addButton(btn_('📜 מה עשיתי', 'openLog')).addButton(btn_('⚙️ כללים קבועים', 'openRules'))));
+    .addWidget(CardService.newButtonSet().addButton(btn_('שלח', 'doAgent', {}, true)).addButton(btn_('📜 מה עשיתי', 'openLog')).addButton(btn_('⚙️ כללים קבועים', 'openRules')).addButton(btn_('🧠 זיכרון', 'openMemory'))));
   c.addSection(CardService.newCardSection().setHeader('🔎 מה לחפש?')
     .addWidget(CardService.newTextInput().setFieldName('ask').setTitle('כתוב בעברית רגילה').setHint('למשל: החשבונית של בזק מהחודש שעבר'))
     .addWidget(btn_('חפש', 'doAsk', {}, true)));

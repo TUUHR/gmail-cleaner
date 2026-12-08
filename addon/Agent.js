@@ -29,6 +29,8 @@ var AGENT_TOOLS_ = [{ functionDeclarations: [
     parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } }, required: ['id'] } },
   { name: 'show_search', description: 'כפתור שפותח את תוצאות החיפוש בתיבת החיפוש של Gmail עצמו. להשתמש כשהמשתמש מבקש לחפש, להציג או לסנן מיילים, בנוסף ל-search_mail.',
     parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'תחביר החיפוש של Gmail' } }, required: ['query'] } },
+  { name: 'remember', description: 'שמירה בזיכרון הקבוע כשהמשתמש מבקש לזכור משהו. kind=protected לשולח שאסור לגעת בו (כתובת או דומיין), kind=note להעדפה או עובדה.',
+    parameters: { type: 'OBJECT', properties: { kind: { type: 'STRING', enum: ['protected', 'note'] }, value: { type: 'STRING' } }, required: ['kind', 'value'] } },
   { name: 'list_labels', description: 'רשימת התוויות של המשתמש.', parameters: { type: 'OBJECT', properties: {} } },
   { name: 'propose_action', description: 'הצעת פעולה על שיחות. לא מתבצע עכשיו: נכנס לתוכנית שהמשתמש יאשר. ' +
       'לתת query (תחביר Gmail) או thread_ids. archive מעדיפים על trash. label חובה ב-add_label/remove_label.',
@@ -49,7 +51,8 @@ function agentSystem_() {
     'כשהבקשה רחבה (למשל "כל הפרסומות") השתמש ב-query ולא ברשימת מזהים. בדוק בחיפוש לפני שאתה מציע.\n' +
     'כשהמשתמש מבקש לפתוח, להראות או לקרוא מייל: מצא אותו ב-search_mail והפעל show_thread, בלי לשאול אם להציג. ' +
     'כשהוא מבקש לחפש או להציג מיילים: הפעל גם show_search כדי שיוכל לראות אותם בחיפוש של Gmail.\n' +
-    'בסוף, ענה בעברית בקצרה מה מצאת ומה הצעת. אם המשתמש רק שאל שאלה, ענה בלי להציע פעולות.';
+    'כשהמשתמש אומר "תזכור", "אל תיגע אף פעם ב..." או "תמיד..." השתמש ב-remember.\n' +
+    'בסוף, ענה בעברית בקצרה מה מצאת ומה הצעת. אם המשתמש רק שאל שאלה, ענה בלי להציע פעולות.' + memText_();
 }
 
 // ---------- קריאה לג'מיני עם כלים ----------
@@ -121,7 +124,7 @@ function actionFilter_(action, label) {
 }
 
 function resolveIds_(a) {
-  var extra = actionFilter_(a.action, a.label);
+  var extra = actionFilter_(a.action, a.label) + protectedQ_(a.action);
   if (a.query) {
     var ts = GmailApp.search('(' + a.query + ')' + extra, 0, MAX_IDS);
     return { ids: ts.map(function (t) { return t.getId(); }), subjects: ts.slice(0, 3).map(function (t) { return t.getFirstMessageSubject(); }), capped: ts.length === MAX_IDS };
@@ -131,6 +134,7 @@ function resolveIds_(a) {
   (a.thread_ids || []).slice(0, MAX_IDS).forEach(function (id) {
     var t = GmailApp.getThreadById(String(id)); if (!t) return;
     if (t.isInTrash() && a.action !== 'move_to_inbox') return;
+    if (isProtected_(t, a.action)) return; // שולח מוגן מהזיכרון
     var inbox = t.isInInbox(), unread = t.isUnread(), ok = true;
     switch (a.action) {
       case 'archive': ok = inbox; break;
@@ -170,6 +174,7 @@ function runTool_(fc, state) {
       case 'search_mail': return toolSearch_(a);
       case 'read_thread': return toolRead_(a);
       case 'list_labels': return toolLabels_();
+      case 'remember': return toolRemember_(a);
       case 'show_thread': return toolShow_(a, state);
       case 'show_search': state.searchQ = String(a.query || '').trim(); return state.searchQ ? { ok: 'הכפתור יוצג למשתמש' } : { error: 'חסר query' };
       case 'propose_action': return toolPropose_(a, state);
@@ -330,6 +335,7 @@ function doExec(e) {
     if (!state) return toast_('פג תוקף התוכנית. בקש שוב.');
     var chosen = input_(e, 'p').map(Number);
     if (!chosen.length) return toast_('לא סומן כלום.');
+    memDecisions_(state.plan, chosen);
     var done = [], logIds = [];
     chosen.forEach(function (i) {
       var it = state.plan[i]; if (!it || it.done) return;
