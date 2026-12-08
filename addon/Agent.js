@@ -24,6 +24,11 @@ var AGENT_TOOLS_ = [{ functionDeclarations: [
     parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' }, max: { type: 'INTEGER', description: 'עד 50, ברירת מחדל 20' } }, required: ['query'] } },
   { name: 'read_thread', description: 'קריאת שיחה מלאה לפי מזהה (טקסט מקוצר של כל הודעה).',
     parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } }, required: ['id'] } },
+  { name: 'show_thread', description: 'הצגת מייל/שיחה למשתמש בכרטיס התשובה (נושא, שולח, תאריך ותוכן מלא) עם כפתור לפתוח אותו ב-Gmail. ' +
+      'להשתמש כשהמשתמש מבקש לפתוח, להראות, להציג או לקרוא לו מייל. אפשר עד 3.',
+    parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } }, required: ['id'] } },
+  { name: 'show_search', description: 'כפתור שפותח את תוצאות החיפוש בתיבת החיפוש של Gmail עצמו. להשתמש כשהמשתמש מבקש לחפש, להציג או לסנן מיילים, בנוסף ל-search_mail.',
+    parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: 'תחביר החיפוש של Gmail' } }, required: ['query'] } },
   { name: 'list_labels', description: 'רשימת התוויות של המשתמש.', parameters: { type: 'OBJECT', properties: {} } },
   { name: 'propose_action', description: 'הצעת פעולה על שיחות. לא מתבצע עכשיו: נכנס לתוכנית שהמשתמש יאשר. ' +
       'לתת query (תחביר Gmail) או thread_ids. archive מעדיפים על trash. label חובה ב-add_label/remove_label.',
@@ -42,6 +47,8 @@ function agentSystem_() {
     'כלי שינוי (propose_*) רק מציעים; המשתמש יאשר בכרטיס. אין לך דרך לשלוח מייל או למחוק לצמיתות, ואל תטען שעשית משהו.\n' +
     'כללים: העדף ארכיון על אשפה. לעולם אל תציע אשפה למיילים אישיים, חשבוניות, קבלות, בנק, אבטחה או עבודה, אלא אם המשתמש ביקש במפורש. ' +
     'כשהבקשה רחבה (למשל "כל הפרסומות") השתמש ב-query ולא ברשימת מזהים. בדוק בחיפוש לפני שאתה מציע.\n' +
+    'כשהמשתמש מבקש לפתוח, להראות או לקרוא מייל: מצא אותו ב-search_mail והפעל show_thread, בלי לשאול אם להציג. ' +
+    'כשהוא מבקש לחפש או להציג מיילים: הפעל גם show_search כדי שיוכל לראות אותם בחיפוש של Gmail.\n' +
     'בסוף, ענה בעברית בקצרה מה מצאת ומה הצעת. אם המשתמש רק שאל שאלה, ענה בלי להציע פעולות.';
 }
 
@@ -68,6 +75,30 @@ function toolSearch_(a) {
       inbox: t.isInInbox(), labels: t.getLabels().map(function (l) { return l.getName(); }) };
   }) };
 }
+function toolShow_(a, state) {
+  var t = GmailApp.getThreadById(String(a.id || ''));
+  if (!t) return { error: 'לא נמצאה שיחה' };
+  state.shows = (state.shows || []).filter(function (x) { return x !== t.getId(); }).concat(t.getId()).slice(-3);
+  return { ok: 'המייל יוצג למשתמש', subject: t.getFirstMessageSubject() };
+}
+function gmailUrl_(hash) { return 'https://mail.google.com/mail/u/0/#' + hash; }
+
+// קטע בכרטיס שמציג שיחה שלמה (חמש ההודעות האחרונות) וכפתור לפתוח אותה ב-Gmail
+function showSection_(id) {
+  var t = GmailApp.getThreadById(id);
+  if (!t) return null;
+  var sec = CardService.newCardSection().setHeader('📧 ' + esc_(cut_(t.getFirstMessageSubject() || '(בלי נושא)', 80)));
+  t.getMessages().slice(-5).forEach(function (m) {
+    var att = m.getAttachments().map(function (x) { return x.getName(); });
+    sec.addWidget(CardService.newDecoratedText()
+      .setTopLabel(senderName_(m.getFrom()) + ' · ' + Utilities.formatDate(m.getDate(), 'Asia/Jerusalem', 'dd/MM/yyyy HH:mm'))
+      .setText(esc_(cut_(m.getPlainBody().replace(/\n{3,}/g, '\n\n').trim(), 2500)).replace(/\n/g, '<br>') +
+        (att.length ? '<br><font color="#5f6368">📎 ' + esc_(att.join(', ')) + '</font>' : '')).setWrapText(true));
+  });
+  sec.addWidget(CardService.newTextButton().setText('📬 פתח ב-Gmail').setOpenLink(CardService.newOpenLink().setUrl(gmailUrl_('all/' + id))));
+  return sec;
+}
+
 function toolRead_(a) {
   var t = GmailApp.getThreadById(String(a.id || ''));
   if (!t) return { error: 'לא נמצאה שיחה' };
@@ -139,6 +170,8 @@ function runTool_(fc, state) {
       case 'search_mail': return toolSearch_(a);
       case 'read_thread': return toolRead_(a);
       case 'list_labels': return toolLabels_();
+      case 'show_thread': return toolShow_(a, state);
+      case 'show_search': state.searchQ = String(a.query || '').trim(); return state.searchQ ? { ok: 'הכפתור יוצג למשתמש' } : { error: 'חסר query' };
       case 'propose_action': return toolPropose_(a, state);
       case 'propose_draft': return toolDraft_(a, state);
     }
@@ -204,7 +237,7 @@ function doAgent(e) {
       if (reply) {
         if (!state.contents.length) state.contents.push({ role: 'user', parts: [{ text: state.ask }] }, { role: 'model', parts: [{ text: state.answer || '' }] });
         state.contents.push({ role: 'user', parts: [{ text: reply }] });
-        state.ask = reply; state.answer = ''; state.steps = 0;
+        state.ask = reply; state.answer = ''; state.steps = 0; state.shows = []; state.searchQ = '';
       }
     } else {
       var ask = (input_(e, 'cmd')[0] || '').trim();
@@ -235,6 +268,9 @@ function planLine_(it) {
 function planCard_(state) {
   var c = CardService.newCardBuilder().setHeader(CardService.newCardHeader().setTitle('🤖 ' + cut_(state.ask, 50)));
   if (state.answer) c.addSection(CardService.newCardSection().addWidget(CardService.newTextParagraph().setText(esc_(state.answer).replace(/\n/g, '<br>'))));
+  if (state.searchQ) c.addSection(CardService.newCardSection().addWidget(CardService.newTextButton().setText('🔎 הצג בחיפוש של Gmail: ' + cut_(state.searchQ, 40))
+    .setOpenLink(CardService.newOpenLink().setUrl(gmailUrl_('search/' + encodeURIComponent(state.searchQ))))));
+  (state.shows || []).forEach(function (id) { var s = showSection_(id); if (s) c.addSection(s); });
   if (state.plan.length) {
     var sec = CardService.newCardSection().setHeader('התוכנית. שום דבר עוד לא בוצע:');
     var sel = CardService.newSelectionInput().setType(CardService.SelectionInputType.CHECK_BOX).setFieldName('p');

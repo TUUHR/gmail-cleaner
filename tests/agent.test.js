@@ -251,4 +251,13 @@ test('כלל כבוי לא רץ, וכשאין כלל פעיל הטריגר נמ�
   assert.ok(threads.every(t => !t.trashed), 'אשפה ברקע חסומה גם אם נשמרה בטעות');
 });
 
+test('הצגת מייל וחיפוש: הסוכן מציג את התוכן בכרטיס ונותן קישור לחיפוש ב-Gmail', () => {
+  geminiQueue = [[{ functionCall: { name: 'show_thread', args: { id: 'b1' } } }, { functionCall: { name: 'show_search', args: { query: 'from:shop חשבונית' } } }], [{ text: 'הנה המייל.' }]];
+  ctx.doAgent(ev({ cmd: ['תפתח לי את החשבונית'] }));
+  assert.ok(seen.includes('body חשבונית'), 'תוכן המייל מוצג');
+  assert.ok(seen.includes('https://mail.google.com/mail/u/0/#all/b1'));
+  assert.ok(seen.includes('https://mail.google.com/mail/u/0/#search/' + encodeURIComponent('from:shop חשבונית')));
+  assert.ok(threads.every(t => t.inbox), 'הצגה לא משנה כלום');
+});
+
 console.log(`\nRan ${pass} tests OK`);
