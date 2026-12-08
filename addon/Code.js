@@ -231,7 +231,7 @@ function settingsCard_() {
 
 function saveKey(e) {
   var k = (input_(e, 'key')[0] || '').trim();
-  if (!/^AIza[\w-]{30,}$/.test(k)) return toast_('זה לא נראה כמו מפתח Gemini (מתחיל ב-AIza).');
+  if (!/^\S{20,}$/.test(k)) return toast_('זה לא נראה כמו מפתח (קצר מדי או עם רווחים).');
   PropertiesService.getUserProperties().setProperty('GEMINI_KEY', k);
   return CardService.newActionResponseBuilder().setNotification(CardService.newNotification().setText('המפתח נשמר ✓'))
     .setNavigation(CardService.newNavigation().popToRoot().updateCard(homeCard_())).build();
