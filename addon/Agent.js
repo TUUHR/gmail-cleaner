@@ -252,7 +252,10 @@ function doAgent(e) {
     var done = agentLoop_(state);
     saveState_(state);
     runlog_('agent', true, '');
-    return nav_(done ? planCard_(state) : busyCard_(state));
+    var card = done ? planCard_(state) : busyCard_(state);
+    // "המשך" מחליף את כרטיס ההמתנה במקום לערום עוד אחד, כדי ש"חזרה" תוביל לדף הבית
+    if (p.id && !p.reply) return CardService.newActionResponseBuilder().setNavigation(CardService.newNavigation().updateCard(card)).build();
+    return nav_(card);
   } catch (err) {
     runlog_('agent', false, err.message);
     return nav_(errCard_(err.message));
