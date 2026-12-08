@@ -23,7 +23,7 @@ function gemini_(prompt) {
       var res = FETCH_.fetch(API_ + MODELS[m] + ':generateContent', {
         method: 'post', contentType: 'application/json', muteHttpExceptions: true,
         headers: { 'x-goog-api-key': key },
-        payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } })
+        payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } } })
       });
       var code = res.getResponseCode();
       if (code === 200) {
@@ -31,7 +31,7 @@ function gemini_(prompt) {
         catch (e) { last = MODELS[m] + ': תשובה לא תקינה'; continue; }
       }
       last = MODELS[m] + ': ' + code;
-      if (code === 400 || code === 403) throw new Error('המפתח של Gemini לא תקין (' + code + '). עדכן אותו בהגדרות.');
+      if (code === 403 || (code === 400 && /API_KEY/.test(res.getContentText()))) throw new Error('המפתח של Gemini לא תקין (' + code + '). עדכן אותו בהגדרות.');
     }
     if (Date.now() - t0 > BUDGET_MS) break;
     Utilities.sleep(1500);
@@ -61,9 +61,10 @@ function esc_(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '
 function senderName_(from) { var m = /^"?([^"<]*)"?\s*</.exec(from); return (m && m[1].trim()) || from; }
 
 function threadsInfo_(threads) {
+  var all = GmailApp.getMessagesForThreads(threads);
   return threads.map(function (t, i) {
-    var msg = t.getMessages()[0];
-    return { i: i, id: t.getId(), from: msg.getFrom(), subject: t.getFirstMessageSubject(), snippet: cut_(msg.getPlainBody().replace(/\s+/g, ' '), 140) };
+    var msg = all[i][0];
+    return { i: i, id: t.getId(), from: msg.getFrom(), subject: t.getFirstMessageSubject(), snippet: cut_(msg.getPlainBody().slice(0, 400).replace(/\s+/g, ' '), 100) };
   });
 }
 
@@ -157,15 +158,16 @@ function doAsk(e) {
       'החזר JSON בלבד: {"query":"...","explain":"משפט קצר בעברית מה חיפשת"}\nהבקשה: ' + ask);
     var q = String(out.query || ask);
     var threads = GmailApp.search(q, 0, 25);
+    var firsts = threads.length ? GmailApp.getMessagesForThreads(threads).map(function (m) { return m[0]; }) : [];
     var sec = CardService.newCardSection().setHeader(esc_(out.explain || ''));
     if (!threads.length) {
       sec.addWidget(CardService.newTextParagraph().setText('לא נמצא כלום. השאילתה הייתה: ' + esc_(q)));
     } else {
       var sel = CardService.newSelectionInput().setType(CardService.SelectionInputType.CHECK_BOX).setFieldName('t').setTitle('סמן כדי להזיז (לא חובה)');
-      threads.forEach(function (t) { sel.addItem(cut_(senderName_(t.getMessages()[0].getFrom()), 22) + ' · ' + cut_(t.getFirstMessageSubject(), 45), t.getId(), false); });
+      threads.forEach(function (t, i) { sel.addItem(cut_(senderName_(firsts[i].getFrom()), 22) + ' · ' + cut_(t.getFirstMessageSubject(), 45), t.getId(), false); });
       sec.addWidget(sel);
-      threads.slice(0, 10).forEach(function (t) {
-        sec.addWidget(CardService.newDecoratedText().setTopLabel(Utilities.formatDate(t.getLastMessageDate(), 'Asia/Jerusalem', 'dd/MM/yyyy') + ' · ' + esc_(cut_(senderName_(t.getMessages()[0].getFrom()), 30)))
+      threads.slice(0, 10).forEach(function (t, i) {
+        sec.addWidget(CardService.newDecoratedText().setTopLabel(Utilities.formatDate(t.getLastMessageDate(), 'Asia/Jerusalem', 'dd/MM/yyyy') + ' · ' + esc_(cut_(senderName_(firsts[i].getFrom()), 30)))
           .setText(esc_(cut_(t.getFirstMessageSubject(), 80))).setWrapText(true)
           .setOpenLink(CardService.newOpenLink().setUrl('https://mail.google.com/mail/u/0/#all/' + t.getId())));
       });
@@ -187,7 +189,7 @@ function onMessage(e) {
     var out = gemini_('לפניך מייל. החזר JSON בלבד בעברית:\n' +
       '{"summary":"שורה אחת: מה רוצים ממני ועד מתי","action":"מה כדאי לעשות, בקצרה","replies":["תשובה קצרה 1","תשובה 2","תשובה 3"]}\n' +
       'התשובות: מנומסות, קצרות, בגוף ראשון, בשפת המייל. אם לא צריך לענות, replies ריק.\n\n' +
-      'מאת: ' + msg.getFrom() + '\nנושא: ' + msg.getSubject() + '\n\n' + cut_(msg.getPlainBody(), 6000));
+      'מאת: ' + msg.getFrom() + '\nנושא: ' + msg.getSubject() + '\n\n' + cut_(msg.getPlainBody().replace(/\s+/g, ' '), 3000));
     CacheService.getUserCache().put('replies:' + e.gmail.messageId, JSON.stringify(out.replies || []), 1800);
     var sec = CardService.newCardSection()
       .addWidget(CardService.newDecoratedText().setTopLabel('בקיצור').setText(esc_(out.summary)).setWrapText(true))
