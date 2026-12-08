@@ -10,16 +10,39 @@
     "https://www.googleapis.com/auth/script.external_request",
     "https://www.googleapis.com/auth/script.locale"
   ],
-  "urlFetchWhitelist": ["https://generativelanguage.googleapis.com/"],
+  "urlFetchWhitelist": [
+    "https://generativelanguage.googleapis.com/"
+  ],
   "addOns": {
     "common": {
       "name": "סוכן ג'מיני",
       "logoUrl": "https://www.gstatic.com/images/icons/material/system/1x/label_googblue_48dp.png",
-      "homepageTrigger": { "runFunction": "onHome" },
-      "universalActions": [{ "label": "הגדרות (מפתח Gemini)", "runFunction": "onSettings" }]
+      "homepageTrigger": {
+        "runFunction": "onHome"
+      },
+      "universalActions": [
+        {
+          "label": "הגדרות (מפתח Gemini)",
+          "runFunction": "onSettings"
+        }
+      ]
     },
     "gmail": {
-      "contextualTriggers": [{ "unconditional": {}, "onTriggerFunction": "onMessage" }]
+      "contextualTriggers": [
+        {
+          "unconditional": {},
+          "onTriggerFunction": "onMessage"
+        }
+      ]
     }
+  },
+  "dependencies": {
+    "enabledAdvancedServices": [
+      {
+        "userSymbol": "Gmail",
+        "serviceId": "gmail",
+        "version": "v1"
+      }
+    ]
   }
 }
