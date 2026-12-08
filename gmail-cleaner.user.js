@@ -13,7 +13,7 @@
 // חלון עם תיבות סימון לפי שולח → "העבר לאשפה" מסמן את השורות ב-Gmail ולוחץ על כפתור המחיקה שלו.
 // אשפה = ניתן לשחזור 30 יום. שום דבר לא נמחק בלי לחיצה של המשתמש.
 const KEY = localStorage.getItem('tm-gemini-key') || (() => { const k = (prompt('הדבק מפתח Gemini API (נשמר רק בדפדפן שלך):') || '').trim(); if (k) localStorage.setItem('tm-gemini-key', k); return k; })();
-const MODELS = ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-2.5-flash'];
+const MODELS = ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-flash-latest', 'gemini-3.5-flash-lite'];
 const _fetch = window.fetch.bind(window);
 
 function rows() {
@@ -38,19 +38,25 @@ async function ask(list) {
     'קבץ לפי שולח. unsubscribe=true אם כדאי להסיר את השולח מרשימת התפוצה.\n\n' +
     list.map(m => `${m.i}. ${m.from} | ${m.subject} | ${m.snippet}`).join('\n');
   let last;
+  for (let round = 0; round < 4; round++) {
+  if (round) await new Promise(r => setTimeout(r, 2500 * round));
   for (const model of MODELS) {
     try {
+      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 20000);
       const res = await _fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': KEY },
+        signal: ctl.signal,
         body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } }),
       });
+      clearTimeout(tm);
       if (!res.ok) { last = model + ': ' + res.status; continue; }
       const j = await res.json();
       return JSON.parse(j.candidates[0].content.parts[0].text).groups || [];
     } catch (e) { last = model + ': ' + e.message; }
   }
-  throw new Error(last || 'אין תשובה');
+  }
+  throw new Error('השרתים של Gemini עמוסים, נסה שוב בעוד דקה (' + (last || '') + ')');
 }
 
 function el(tag, css, text) { const e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; }
