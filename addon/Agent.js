@@ -2,7 +2,8 @@
 // כלי קריאה (חיפוש, קריאה, תוויות) רצים מיד. כלי שינוי רק "מציעים": הם נאספים לתוכנית
 // ומתבצעים רק אחרי לחיצה על "בצע". אין כלי שליחה ואין מחיקה לצמיתות.
 
-var AGENT_MODELS = ['gemini-flash-latest', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
+// מדידה 08/12: flash-latest עמוס ואיטי וגרם לחריגה מ-30 השניות; 3.1-flash-lite עונה בפחות משנייה
+var AGENT_MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
 var AGENT_STEPS = 8;      // כמה סבבי כלים לכל היותר בבקשה אחת
 var MAX_IDS = 400;        // כמה שיחות לכל פעולה (מגבלת אחסון היומן)
 
@@ -48,7 +49,10 @@ function agentSystem_() {
 function agentCall_(state) {
   var models = state.model ? [state.model] : AGENT_MODELS;
   var body = { systemInstruction: { parts: [{ text: agentSystem_() }] }, contents: state.contents, tools: AGENT_TOOLS_ };
-  var out = geminiRaw_(body, models, false, 10000);
+  // הזמן שנשאר עד 22 שניות מתחילת הלחיצה (לגוגל יש 30, וצריך זמן גם לבניית הכרטיס)
+  var left = 22000 - (Date.now() - TM_.t0);
+  if (left < 3000) throw new Error('נגמר הזמן');
+  var out = geminiRaw_(body, models, false, Math.min(10000, left));
   state.model = out.model; // אחרי התשובה הראשונה נשארים עם אותו מודל (חתימות המחשבה שלו)
   return out.json.candidates && out.json.candidates[0] && out.json.candidates[0].content || { role: 'model', parts: [] };
 }
@@ -139,13 +143,13 @@ function runTool_(fc, state) {
 
 // ---------- הלולאה ----------
 function agentLoop_(state) {
-  var t0 = Date.now();
   while (state.steps < AGENT_STEPS) {
-    if (Date.now() - t0 > 12000) return false; // לא מספיקים בזמן הזה: נעצרים ומציעים "המשך"
+    if (Date.now() - TM_.t0 > 14000) return false; // לא מספיקים בזמן הזה: נעצרים ומציעים "המשך"
     state.steps++;
     var content;
     try { content = agentCall_(state); }
     catch (e) {
+      if (/נגמר הזמן/.test(e.message)) { state.steps--; return false; }
       if (!state.plan.length) throw e;
       state.answer = 'ג׳מיני הפסיק באמצע (' + e.message + '). זה מה שהספיק להכין:';
       return true;

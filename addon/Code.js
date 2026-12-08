@@ -17,6 +17,10 @@ function geminiKey_() { return PropertiesService.getUserProperties().getProperty
 // מדידת זמנים: מוצגת בשורה קטנה בתחתית כל כרטיס, כדי לראות איפה הולך הזמן
 var TM_ = { t0: Date.now(), gem: 0, tries: [] };
 function tStart_() { TM_ = { t0: Date.now(), gem: 0, tries: [] }; }
+// עקבות שנשמרות אחרי כל קריאה לג'מיני, כדי שגם אם גוגל עוצרת אחרי 30 שניות נדע איפה זה נתקע
+function trail_() {
+  try { CacheService.getUserCache().put('TRAIL', Utilities.formatDate(new Date(), 'Asia/Jerusalem', 'HH:mm:ss') + ' · ' + ((Date.now() - TM_.t0) / 1000).toFixed(1) + 'ש · ' + TM_.tries.join(', '), 21600); } catch (e) {}
+}
 function tWidget_() {
   var all = (Date.now() - TM_.t0) / 1000, g = TM_.gem / 1000;
   return CardService.newTextParagraph().setText('<font color="#9aa0a6">⏱ ' + all.toFixed(1) + ' ש׳ · ג׳מיני ' + g.toFixed(1) + ' · ג׳ימייל ' + (all - g).toFixed(1) + (TM_.tries.length ? ' · ' + TM_.tries.join(', ') : '') + '</font>');
@@ -42,6 +46,7 @@ function geminiRaw_(body, models, jsonMode, budgetMs) {
       var code = res.getResponseCode();
       TM_.gem += Date.now() - tq;
       TM_.tries.push(models[m].replace('gemini-', '') + ' ' + ((Date.now() - tq) / 1000).toFixed(1) + (code === 200 ? '' : ' (' + code + ')'));
+      trail_();
       if (code === 200) return { json: JSON.parse(res.getContentText()), model: models[m] };
       last = models[m] + ': ' + code + ' ' + cut_(res.getContentText().replace(/\s+/g, ' '), 120);
       if (code === 403 || (code === 400 && /API_KEY/.test(res.getContentText()))) throw new Error('המפתח של Gemini לא תקין (' + code + '). עדכן אותו בהגדרות.');
@@ -261,7 +266,8 @@ function settingsCard_() {
       .addWidget(CardService.newTextInput().setFieldName('key').setTitle('מפתח Gemini'))
       .addWidget(btn_('שמור', 'saveKey', {}, true)))
     .addSection(CardService.newCardSection().setHeader('ריצות אחרונות (לאבחון)').setCollapsible(true)
-      .addWidget(CardService.newTextParagraph().setText(runlogText_()))).build();
+      .addWidget(CardService.newTextParagraph().setText(runlogText_()))
+      .addWidget(CardService.newTextParagraph().setText('<b>עקבות אחרונות:</b> ' + esc_(CacheService.getUserCache().get('TRAIL') || 'אין')))).build();
   return card;
 }
 
