@@ -13,10 +13,10 @@ function makeThread(id, subj, inbox, unread) {
     isUnread: () => t.unread, isInTrash: () => t.trashed, isInInbox: () => t.inbox && !t.trashed, getLabels: () => [...t.labels].map(n => ({ getName: () => n })),
     getMessages: () => [msg], _msg: msg });
 }
-let threads, labels, lastQuery = '';
+let threads, labels, lastQuery = '', triggers = [];
 function reset() {
   threads = [makeThread('a1', 'מבצע 1', true, true), makeThread('a2', 'מבצע 2', true, false), makeThread('b1', 'חשבונית', true, false)];
-  labels = {};
+  labels = {}; triggers = []; userProps.deleteProperty('RULES');
 }
 const byId = id => threads.find(t => t.id === id) || null;
 function search(q, start, max) {
@@ -69,11 +69,14 @@ const ctx = vm.createContext({
   PropertiesService: { getUserProperties: () => userProps },
   CacheService: { getUserCache: () => ({ get: k => cache.getProperty(k), put: (k, v) => cache.setProperty(k, v) }) },
   Utilities: { formatDate: d => '2026/12/08', sleep: () => {}, getUuid: () => 'abcdef12-xxxx' },
+  ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger: t => { triggers = triggers.filter(x => x !== t); },
+    newTrigger: fn => ({ timeBased: () => ({ everyHours: () => ({ create: () => triggers.push({ getHandlerFunction: () => fn }) }) }) }) },
+  LockService: { getUserLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
   Gmail: { Users: { Threads: { untrash: (u, id) => { byId(id).trashed = false; } } } },
 });
 ctx.globalThis = ctx; ctx.UrlFetchApp = FakeFetch;
 const dir = path.join(__dirname, '..', 'addon');
-for (const f of ['Code.js', 'Agent.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
+for (const f of ['Code.js', 'Agent.js', 'Rules.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
 
 const ev = (inputs, params) => ({ commonEventObject: { parameters: params || {}, formInputs: Object.fromEntries(Object.entries(inputs || {}).map(([k, v]) => [k, { stringInputs: { value: v } }])) } });
 let pass = 0; const test = (name, fn) => { reset(); fn(); pass++; console.log('✓ ' + name); };
@@ -203,6 +206,49 @@ test('הודעת שגיאה מוצגת מוגנת (בלי HTML גולמי)', () 
   seen.length = 0;
   ctx.errCard_('busy <b>');
   assert.ok(seen.includes('busy &lt;b&gt;'));
+});
+
+test('הסוכן שואל ← המשתמש עונה בתיבה ← השיחה ממשיכה עם ההקשר', () => {
+  geminiQueue = [[{ text: 'מצאתי 2 מבצעים. לארכב?' }]];
+  ctx.doAgent(ev({ cmd: ['מה יש ממבצעים'] }));
+  assert.ok(seen.includes('תשובה או בקשה נוספת'), 'יש תיבה לענות');
+  geminiQueue = [[{ functionCall: { name: 'propose_action', args: { action: 'archive', query: 'מבצע', reason: 'ביקש' } } }], [{ text: 'הוצע.' }]];
+  const before = geminiBodies.length;
+  ctx.doAgent(ev({ reply: ['כן'] }, { id: 'abcdef12', reply: '1' }));
+  const sent = geminiBodies[before].contents;
+  assert.strictEqual(sent[0].parts[0].text, 'מה יש ממבצעים', 'השאלה הראשונה נשלחה שוב');
+  assert.strictEqual(sent[sent.length - 1].parts[0].text, 'כן');
+  assert.strictEqual(JSON.parse(cache.getProperty('agent:abcdef12')).plan.length, 1);
+});
+
+test('כלל: ג׳מיני מבקש אשפה ← נדחה; כלל תקין נשמר, מפעיל טריגר שעתי, ורץ רק על פעולה הפיכה', () => {
+  geminiQueue = [[{ text: JSON.stringify({ query: 'מבצע', actions: [{ action: 'trash' }], explain: 'x' }) }]];
+  ctx.doRuleDraft(ev({ rule: ['תמחק מבצעים'] }));
+  assert.ok(!cache.getProperty('ruledraft'), 'אשפה לא נכנסת לכלל');
+  geminiQueue = [[{ text: JSON.stringify({ query: 'מבצע', actions: [{ action: 'add_label', label: 'קניות' }, { action: 'archive' }], explain: 'x' }) }]];
+  ctx.doRuleDraft(ev({ rule: ['מבצעים לתווית קניות וארכיון'] }));
+  assert.ok(threads.every(t => t.inbox), 'הבדיקה לא מזיזה כלום');
+  ctx.doRuleSave(ev({}, { applyAll: '' }));
+  const rules = JSON.parse(userProps.getProperty('RULES'));
+  assert.strictEqual(rules.length, 2);
+  assert.strictEqual(triggers.length, 1);
+  ctx.runRules();
+  assert.ok(byId('a1').labels.has('קניות') && !byId('a1').inbox && byId('b1').inbox);
+  assert.ok(ctx.logList_().length >= 2, 'כל פעולה של כלל נרשמת ביומן');
+  ctx.doUndo(ev({}, { ids: ctx.logList_()[0].key }));
+  assert.ok(byId('a1').inbox, 'אפשר לבטל פעולת רקע');
+});
+
+test('כלל כבוי לא רץ, וכשאין כלל פעיל הטריגר נמחק; כלל משובש עם אשפה לא רץ', () => {
+  userProps.setProperty('RULES', JSON.stringify([{ id: 'r1', text: 't', query: 'מבצע', action: 'archive', label: '', on: true }, { id: 'r2', text: 'bad', query: 'מבצע', action: 'trash', label: '', on: true }]));
+  ctx.doRuleToggle(ev({}, { id: 'r1' }));
+  ctx.doRuleToggle(ev({}, { id: 'r2' }));
+  assert.strictEqual(triggers.length, 0);
+  ctx.runRules();
+  assert.ok(threads.every(t => t.inbox && !t.trashed));
+  ctx.doRuleToggle(ev({}, { id: 'r2' }));
+  ctx.runRules();
+  assert.ok(threads.every(t => !t.trashed), 'אשפה ברקע חסומה גם אם נשמרה בטעות');
 });
 
 console.log(`\nRan ${pass} tests OK`);

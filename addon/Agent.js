@@ -82,10 +82,15 @@ function toolLabels_() { return { labels: GmailApp.getUserLabels().map(function 
 // Gmail כותב בחיפוש תוויות עם רווחים או לוכסנים במקפים: label:my-label, label:parent-child
 function labelQ_(name) { return 'label:' + String(name).replace(/"/g, '').trim().replace(/[\s\/]+/g, '-'); }
 
+// תוספת לחיפוש שמשאירה רק שיחות שהפעולה באמת תשנה (כדי שהביטול יחזיר בדיוק אותן)
+function actionFilter_(action, label) {
+  if (action === 'add_label') return ' -' + labelQ_(label);
+  if (action === 'remove_label') return ' ' + labelQ_(label);
+  return ACTIONS_[action].q;
+}
+
 function resolveIds_(a) {
-  var def = ACTIONS_[a.action], extra = def.q;
-  if (a.action === 'add_label') extra = ' -' + labelQ_(a.label);
-  if (a.action === 'remove_label') extra = ' ' + labelQ_(a.label);
+  var extra = actionFilter_(a.action, a.label);
   if (a.query) {
     var ts = GmailApp.search('(' + a.query + ')' + extra, 0, MAX_IDS);
     return { ids: ts.map(function (t) { return t.getId(); }), subjects: ts.slice(0, 3).map(function (t) { return t.getFirstMessageSubject(); }), capped: ts.length === MAX_IDS };
@@ -193,6 +198,14 @@ function doAgent(e) {
     if (p.id) {
       state = loadState_(p.id);
       if (!state) return toast_('פג תוקף הבקשה. כתוב אותה שוב.');
+      // המשך שיחה: המשתמש ענה לסוכן מתוך כרטיס התשובה
+      var reply = p.reply ? (input_(e, 'reply')[0] || '').trim() : '';
+      if (p.reply && !reply) return toast_('כתוב תשובה.');
+      if (reply) {
+        if (!state.contents.length) state.contents.push({ role: 'user', parts: [{ text: state.ask }] }, { role: 'model', parts: [{ text: state.answer || '' }] });
+        state.contents.push({ role: 'user', parts: [{ text: reply }] });
+        state.ask = reply; state.answer = ''; state.steps = 0;
+      }
     } else {
       var ask = (input_(e, 'cmd')[0] || '').trim();
       if (!ask) return toast_('כתוב מה לעשות.');
@@ -237,6 +250,10 @@ function planCard_(state) {
     c.addSection(CardService.newCardSection().addWidget(CardService.newButtonSet()
       .addButton(btn_('✅ בצע את המסומנים', 'doExec', { id: state.id }, true)).addButton(btn_('ביטול', 'goHome'))));
   }
+  // תיבה להמשך השיחה, כדי שאפשר לענות לסוכן כשהוא שואל משהו
+  c.addSection(CardService.newCardSection().setHeader('💬 להמשיך')
+    .addWidget(CardService.newTextInput().setFieldName('reply').setMultiline(true).setTitle('תשובה או בקשה נוספת'))
+    .addWidget(btn_('שלח', 'doAgent', { id: state.id, reply: '1' }, !state.plan.length)));
   c.addSection(CardService.newCardSection().addWidget(tWidget_()).addWidget(CardService.newTextParagraph().setText('<font color="#9aa0a6">מודל: ' + esc_(state.model) + ' · צעדים: ' + state.steps + '</font>')));
   return c.build();
 }
@@ -305,9 +322,10 @@ function doExec(e) {
 }
 
 // ---------- יומן וביטול ----------
+var LOG_SEQ_ = 0; // מונה בתוך אותה ריצה: שתי רשומות באותה אלפית שנייה שומרות על הסדר
 function logAdd_(entry) {
   var props = PropertiesService.getUserProperties();
-  var key = 'LOG_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+  var key = 'LOG_' + Date.now() + '_' + ('00' + (LOG_SEQ_++ % 1000)).slice(-3);
   entry.t = Date.now();
   if (entry.ids) entry.ids = entry.ids.join(',');
   props.setProperty(key, JSON.stringify(entry));
