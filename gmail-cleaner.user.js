@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         Gmail Cleaner (Gemini)
 // @namespace    https://github.com/TUUHR/gmail-cleaner
-// @version      1.0
+// @version      1.1
+// @updateURL    https://raw.githubusercontent.com/TUUHR/gmail-cleaner/master/gmail-cleaner.user.js
+// @downloadURL  https://raw.githubusercontent.com/TUUHR/gmail-cleaner/master/gmail-cleaner.user.js
 // @description  כפתור ב-Gmail: Gemini ממליץ אילו מיילים מיותרים ומעביר לאשפה בלחיצה
 // @match        https://mail.google.com/*
 // @run-at       document-idle
