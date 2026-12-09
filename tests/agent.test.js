@@ -302,4 +302,23 @@ test('קישור שג׳מיני כתב בתשובה הופך ללחיץ, והט�
   assert.ok(html.includes('<a href="https://example.com/a">'), 'כתובת גלויה הופכת לקישור');
 });
 
+test('המודל הנעול עמוס באמצע: עוברים לגיבוי בלי חתימות המחשבה, והתוכנית ממשיכה', () => {
+  const realFetch = ctx.FETCH_.fetch, urls = [], bodies = [];
+  let n = 0;
+  ctx.FETCH_.fetch = (u, o) => {
+    urls.push(u); bodies.push(JSON.parse(o.payload)); n++;
+    if (n === 1) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { role: 'model',
+      parts: [{ functionCall: { name: 'propose_action', args: { action: 'archive', query: 'מבצע', reason: 'x' } }, thoughtSignature: 'SIG' }] } }] }) };
+    if (/3\.1-flash-lite/.test(u)) return { getResponseCode: () => 503, getContentText: () => 'high demand' };
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: 'הוצע.' }] } }] }) };
+  };
+  try { ctx.doAgent(ev({ cmd: ['ארכב מבצעים'] })); } finally { ctx.FETCH_.fetch = realFetch; }
+  const st = JSON.parse(cache.getProperty('agent:abcdef12'));
+  assert.strictEqual(st.answer, 'הוצע.');
+  assert.strictEqual(st.plan.length, 1);
+  assert.strictEqual(st.model, 'gemini-flash-lite-latest');
+  const last = bodies[bodies.length - 1];
+  assert.ok(!JSON.stringify(last.contents).includes('SIG'), 'החתימה הוסרה לפני המעבר');
+});
+
 console.log(`\nRan ${pass} tests OK`);

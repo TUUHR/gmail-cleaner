@@ -56,13 +56,25 @@ function agentSystem_() {
 }
 
 // ---------- קריאה לג'מיני עם כלים ----------
+function stripSignatures_(contents) {
+  contents.forEach(function (c) { (c.parts || []).forEach(function (p) { delete p.thoughtSignature; }); });
+}
 function agentCall_(state) {
   var models = state.model ? [state.model] : AGENT_MODELS;
   var body = { systemInstruction: { parts: [{ text: agentSystem_() }] }, contents: state.contents, tools: AGENT_TOOLS_ };
   // הזמן שנשאר עד 22 שניות מתחילת הלחיצה (לגוגל יש 30, וצריך זמן גם לבניית הכרטיס)
   var left = 22000 - (Date.now() - TM_.t0);
   if (left < 3000) throw new Error('נגמר הזמן');
-  var out = geminiRaw_(body, models, false, Math.min(10000, left));
+  var out;
+  try { out = geminiRaw_(body, models, false, Math.min(state.model ? 6000 : 10000, left)); }
+  catch (e) {
+    // המודל הנעול עמוס (503 וכו'): עוברים למודל גיבוי. חתימות המחשבה שייכות למודל הקודם, ולכן מסירים אותן.
+    var rest = AGENT_MODELS.filter(function (m) { return m !== state.model && !/^gemini-3/.test(m); });
+    left = 22000 - (Date.now() - TM_.t0);
+    if (!state.model || !rest.length || /מפתח/.test(e.message) || left < 3000) throw e;
+    stripSignatures_(state.contents);
+    out = geminiRaw_(body, rest, false, Math.min(8000, left));
+  }
   state.model = out.model; // אחרי התשובה הראשונה נשארים עם אותו מודל (חתימות המחשבה שלו)
   return out.json.candidates && out.json.candidates[0] && out.json.candidates[0].content || { role: 'model', parts: [] };
 }
