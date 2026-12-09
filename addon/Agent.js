@@ -50,7 +50,7 @@ function agentSystem_() {
     'כללים: העדף ארכיון על אשפה. לעולם אל תציע אשפה למיילים אישיים, חשבוניות, קבלות, בנק, אבטחה או עבודה, אלא אם המשתמש ביקש במפורש. ' +
     'כשהבקשה רחבה (למשל "כל הפרסומות") השתמש ב-query ולא ברשימת מזהים. בדוק בחיפוש לפני שאתה מציע.\n' +
     'כשהמשתמש מבקש לפתוח, להראות או לקרוא מייל: מצא אותו ב-search_mail והפעל show_thread, בלי לשאול אם להציג. ' +
-    'כשהוא מבקש לחפש או להציג מיילים: הפעל גם show_search כדי שיוכל לראות אותם בחיפוש של Gmail.\n' +
+    'כשהוא מבקש לחפש או להציג מיילים: הפעל גם show_search כדי שיוכל לראות אותם בחיפוש של Gmail. אל תכתוב קישורים בתשובה, הכפתור מופיע לבד.\n' +
     'כשהמשתמש אומר "תזכור", "אל תיגע אף פעם ב..." או "תמיד..." השתמש ב-remember.\n' +
     'בסוף, ענה בעברית בקצרה מה מצאת ומה הצעת. אם המשתמש רק שאל שאלה, ענה בלי להציע פעולות.' + memText_();
 }
@@ -268,6 +268,17 @@ function busyCard_(state) {
       .addWidget(btn_('המשך', 'doAgent', { id: state.id }, true)).addWidget(tWidget_())).build();
 }
 
+// תשובת ג'מיני לכרטיס: קישורים (מרקדאון או כתובת גלויה) הופכים ללחיצים, **מודגש** למודגש, והשאר מוגן
+function richText_(txt) {
+  var links = [];
+  var keep = function (label, url) { links.push('<a href="' + url.replace(/"/g, '%22') + '">' + esc_(label) + '</a>'); return '\u0000' + (links.length - 1) + '\u0000'; };
+  var s = String(txt || '')
+    .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, function (m, label, url) { return keep(label, url); })
+    .replace(/https:\/\/[^\s<>"')\]]+/g, function (url) { return keep(/mail\.google\.com/.test(url) ? 'פתח ב-Gmail' : url, url); });
+  s = esc_(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
+  return s.replace(/\u0000(\d+)\u0000/g, function (m, i) { return links[Number(i)]; });
+}
+
 function planLine_(it) {
   if (it.kind === 'draft') return it.mode === 'reply' ? '✏️ טיוטת תשובה' : '✏️ טיוטה חדשה אל ' + it.to;
   return ACTIONS_[it.action].he + (it.label ? ' "' + it.label + '"' : '') + ' · ' + it.ids.length + (it.capped ? '+' : '') + ' שיחות';
@@ -275,7 +286,7 @@ function planLine_(it) {
 
 function planCard_(state) {
   var c = CardService.newCardBuilder().setHeader(CardService.newCardHeader().setTitle('🤖 ' + cut_(state.ask, 50)));
-  if (state.answer) c.addSection(CardService.newCardSection().addWidget(CardService.newTextParagraph().setText(esc_(state.answer).replace(/\n/g, '<br>'))));
+  if (state.answer) c.addSection(CardService.newCardSection().addWidget(CardService.newTextParagraph().setText(richText_(state.answer))));
   if (state.searchQ) c.addSection(CardService.newCardSection().addWidget(CardService.newTextButton().setText('🔎 הצג בחיפוש של Gmail: ' + cut_(state.searchQ, 40))
     .setOpenLink(CardService.newOpenLink().setUrl(gmailUrl_('search/' + encodeURIComponent(state.searchQ))))));
   (state.shows || []).forEach(function (id) { var s = showSection_(id); if (s) c.addSection(s); });

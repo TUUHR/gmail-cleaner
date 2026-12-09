@@ -292,4 +292,14 @@ test('זיכרון: אישור ודחייה נרשמים ונשלחים לג׳מ
   assert.match(sys, /דחה לאחרונה.*כוכב \(חשבונית חשובה\)/);
 });
 
+test('קישור שג׳מיני כתב בתשובה הופך ללחיץ, והטקסט מוגן', () => {
+  geminiQueue = [[{ text: '[לחיצה כאן](https://mail.google.com/mail/u/0/#search/from%3Aamazon) **שימו לב** <b>x</b> https://example.com/a' }]];
+  seen.length = 0;
+  ctx.doAgent(ev({ cmd: ['אמזון'] }));
+  const html = seen.find(s => s.includes('href'));
+  assert.ok(html.includes('<a href="https://mail.google.com/mail/u/0/#search/from%3Aamazon">לחיצה כאן</a>'), html);
+  assert.ok(html.includes('<b>שימו לב</b>') && html.includes('&lt;b&gt;x'), 'הדגשה עובדת, HTML גולמי מוגן');
+  assert.ok(html.includes('<a href="https://example.com/a">'), 'כתובת גלויה הופכת לקישור');
+});
+
 console.log(`\nRan ${pass} tests OK`);
